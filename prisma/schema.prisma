@@ -1,0 +1,337 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  CALLER
+  EXECUTIVE
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  ON_BREAK
+}
+
+enum PresenceStatus {
+  FREE
+  ON_CALL
+  WRAP_UP
+  ABSENT
+}
+
+enum LeadType {
+  LOANS
+  INSURANCE
+}
+
+enum LeadStatus {
+  NEW
+  FOLLOW_UP
+  NOT_CONNECTED
+  REQUIREMENT_COLLECTED
+  UNDER_DISCUSSION
+  ELIGIBLE
+  NOT_ELIGIBLE
+  DOCS_REQUESTED
+  DOCS_COLLECTED
+  LOGGED_WITH_AGENCY
+  APPROVED
+  REJECTED
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+enum CallStatus {
+  CONNECTED
+  NOT_CONNECTED
+}
+
+enum NotConnectedReason {
+  NOT_ANSWERED
+  NOT_REACHABLE
+  SWITCHED_OFF
+  BUSY
+  WRONG_NUMBER
+  DND
+}
+
+enum LoanProduct {
+  PERSONAL
+  BUSINESS
+  HOME
+  VEHICLE
+  LAP
+  CREDIT_CARD
+  OVERDRAFT
+}
+
+enum InsuranceProduct {
+  HEALTH
+  LIFE
+  MOTOR
+  TERM
+  COMMERCIAL
+  TRAVEL
+}
+
+enum DocumentStatus {
+  REQUESTED
+  UPLOADED
+  VERIFIED
+  REJECTED
+}
+
+enum TaskStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model User {
+  id              String          @id @default(cuid())
+  email           String          @unique
+  name            String
+  password        String
+  role            UserRole
+  status          UserStatus      @default(ACTIVE)
+  presence        PresenceStatus  @default(FREE)
+  lastPresenceAt DateTime?
+  avatar          String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relationships
+  assignedLeads   Lead[]      @relation("AssignedLeads")
+  createdLeads    Lead[]      @relation("CreatedBy")
+  callLogs        CallLog[]
+  tasks           Task[]
+  documents       Document[]
+  dispositions    Disposition[]
+  chatMessages    ChatMessage[]
+  timelineEvents  TimelineEvent[]
+  auditLogs       AuditLog[]
+  notifications   Notification[]
+
+  @@map("users")
+}
+
+model Lead {
+  id              String      @id @default(cuid())
+  name            String
+  mobile          String      // Normalized to +91 format
+  email           String?
+  source          String?
+  type            LeadType
+  status          LeadStatus  @default(NEW)
+  priority        Int         @default(1) // 1-5 scale
+  customJson      String?     // JSON for additional fields
+  notes           String?
+  assignedToId    String?
+  assignedAt      DateTime?
+  nextFollowUp    DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  deletedAt       DateTime?
+
+  // Relationships
+  assignedTo      User?       @relation("AssignedLeads", fields: [assignedToId], references: [id])
+  createdBy       User?       @relation("CreatedBy", fields: [createdById], references: [id])
+  createdById     String?
+  callLogs        CallLog[]
+  tasks           Task[]
+  documents       Document[]
+  dispositions    Disposition[]
+  chatMessages    ChatMessage[]
+  timelineEvents  TimelineEvent[]
+
+  @@map("leads")
+}
+
+model CallLog {
+  id          String      @id @default(cuid())
+  leadId      String
+  userId      String
+  status      CallStatus
+  startTime   DateTime
+  endTime     DateTime?
+  duration    Int?        // in seconds
+  notes       String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relationships
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  disposition  Disposition?
+
+  @@map("call_logs")
+}
+
+model Disposition {
+  id                  String              @id @default(cuid())
+  callLogId           String              @unique
+  leadId              String
+  userId              String
+  department          String?             // "LOANS" or "INSURANCE"
+  loanProduct         LoanProduct?
+  loanAmount          Float?
+  loanCity           String?
+  loanPin            String?
+  insuranceProduct    InsuranceProduct?
+  sumInsured          Float?
+  idv                 Float?
+  renewalDate         DateTime?
+  insuranceCity       String?
+  insurancePin        String?
+  notes               String?
+  nextFollowUp        DateTime?
+  assignedToExecutive String?             // UUID of executive
+  assignedToAll       Boolean             @default(false)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  // Relationships
+  callLog             CallLog             @relation(fields: [callLogId], references: [id], onDelete: Cascade)
+  lead                Lead                @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("dispositions")
+}
+
+model Task {
+  id          String      @id @default(cuid())
+  title       String
+  description String?
+  leadId      String?
+  userId      String
+  status      TaskStatus  @default(PENDING)
+  priority    TaskPriority @default(MEDIUM)
+  dueDate     DateTime?
+  completedAt DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relationships
+  lead        Lead?       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("tasks")
+}
+
+model Document {
+  id          String          @id @default(cuid())
+  leadId      String
+  userId      String
+  name        String
+  type        String
+  fileUrl     String
+  status      DocumentStatus  @default(REQUESTED)
+  uploadUrl   String?         // Secure URL for customer upload
+  uploadExpiry DateTime?       // 7-day expiry
+  uploadedAt  DateTime?
+  verifiedAt  DateTime?
+  notes       String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  // Relationships
+  lead        Lead            @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("documents")
+}
+
+model ChatMessage {
+  id          String      @id @default(cuid())
+  leadId      String
+  userId      String
+  message     String
+  messageType String      @default("TEXT") // TEXT, SYSTEM, ALERT
+  createdAt   DateTime    @default(now())
+
+  // Relationships
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("chat_messages")
+}
+
+model TimelineEvent {
+  id          String      @id @default(cuid())
+  leadId      String
+  userId      String
+  action      String      // e.g., "STATUS_CHANGED", "DOC_UPLOADED", "CALL_MADE"
+  title       String
+  description String?
+  metadata    String?     // JSON for additional data
+  createdAt   DateTime    @default(now())
+
+  // Relationships
+  lead        Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("timeline_events")
+}
+
+model Notification {
+  id          String      @id @default(cuid())
+  userId      String
+  title       String
+  message     String
+  type        String      @default("INFO") // INFO, SUCCESS, WARNING, ERROR
+  isRead      Boolean     @default(false)
+  sound       Boolean     @default(true)
+  metadata    String?     // JSON for additional data
+  createdAt   DateTime    @default(now())
+
+  // Relationships
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  userId      String
+  action      String      // e.g., "LOGIN", "LEAD_CREATED", "LEAD_UPDATED"
+  entityId    String?
+  entityType  String?
+  oldValues   String?     // JSON
+  newValues   String?     // JSON
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime    @default(now())
+
+  // Relationships
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("audit_logs")
+}
+
+model Report {
+  id          String      @id @default(cuid())
+  name        String
+  type        String      // e.g., "CALLS_REPORT", "FUNNEL_REPORT", "PRODUCTIVITY_REPORT"
+  filters     String?     // JSON
+  data        String      // JSON
+  generatedAt DateTime    @default(now())
+  generatedBy String
+
+  @@map("reports")
+}
